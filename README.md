@@ -1,4 +1,4 @@
-# Désambiguïsation-normalisation-d-auteurs depuis une extraction HAL  
+# Désambiguïsation/normalisation d'auteurs depuis une extraction HAL  
 
 Ce dépôt présente un pipeline EZS/Lodash de désambiguïsation des auteurs appliqué à un corpus bibliographique exporté par auteur depuis HAL.  
 
