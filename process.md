@@ -115,7 +115,7 @@ Cette fonction permet de :
 -   regrouper les valeurs par clé
 -   supprimer les valeurs vides
 
-Dans notre exemple, ele retourne  
+Dans notre exemple, elle retourne  
 
 ```json
 {
@@ -128,6 +128,8 @@ Dans notre exemple, ele retourne
   ]
 }
 ```
+
+
 
 ### B. Sélection du nom d’auteur dominant
 
@@ -168,9 +170,7 @@ value = fix((values) => \
 - `.keys()` On récupère la ou les variantes obtenues : 
 
 ```json
-[
-  "von neumann, john"
-]
+["von neumann, john"]
 ```
 
 - `.thru(candidates => candidates.length <= 1 ? candidates : [_.maxBy(candidates, v => v.length)])` On traite ici le cas où plusieurs variantes restent en concurrence. Cela se produit fréquemment, après `.countBy()` on obtient par exemple :
@@ -187,9 +187,7 @@ La fonction conserve d'abord la variante si elle unique. Dans cet exemple, les d
 Pour résoudre cette ambiguïté, on applique une règle simple : si plusieurs variantes restent en concurrence, la forme la plus longue est retenue, car elle correspond généralement à la forme la plus complète du nom (prénom développé plutôt que simple initiale) : 
 
 ```json
-[
-  "von neumann, john"
-]
+["von neumann, john"]
 ```
 
 ------------------------------------------------------------------------
@@ -212,7 +210,27 @@ Le bloc suivant les fusionne.
 
 ``` ini
 [exchange]
-value = self().thru(data =>   _.assign({},     _.omitBy(data, (v, k) => /^(Affiliation|Ind Structure)\(\d+\)$/.test(k)),     {       Affiliation: _.chain(data)         .pickBy((v, k) => /^Affiliation(\(\d+\))?$/.test(k))         .values()         .flatten()         .without(null, undefined, "")         .uniq()         .value(),       "Ind Structure": _.chain(data)         .pickBy((v, k) => /^Ind Structure(\(\d+\))?$/.test(k))         .values()         .flatten()         .without(null, undefined, "")         .uniq()         .value()     }   ) )
+value = self().thru(data => \
+  _.assign({}, \
+    _.omitBy(data, (v, k) => /^(Affiliation|Ind Structure)\(\d+\)$/.test(k)), \
+    { \
+      Affiliation: _.chain(data) \
+        .pickBy((v, k) => /^Affiliation(\(\d+\))?$/.test(k)) \
+        .values() \
+        .flatten() \
+        .without(null, undefined, "") \
+        .uniq() \
+        .value(), \
+      "Ind Structure": _.chain(data) \
+        .pickBy((v, k) => /^Ind Structure(\(\d+\))?$/.test(k)) \
+        .values() \
+        .flatten() \
+        .without(null, undefined, "") \
+        .uniq() \
+        .value() \
+    } \
+  ) \
+)
 ```
 
 Résultat :
@@ -234,27 +252,136 @@ Sortie :
 }
 ```
 
+- `value = self().thru(data => ...)` On récupère l’objet courant (`self()`) et on le passe à une fonction de transformation.  
+
+- `_.assign({}, ...)` Reconstruit l’objet final après les transformations suivantes : 
+
+- `_.omitBy(data, (v, k) => /^(Affiliation|Ind Structure)\(\d+\)$/.test(k))` Va supprimer, après les instructions suivantes, les colonnes intermédiaires comme Affiliation(2), Affiliation(3) à partir d'une regex :  
+
+- `_.pickBy((v, k) => /^Affiliation(\(\d+\))?$/.test(k))` Cette instruction sélectionne toutes les clés correspondant au motif :
+    - Affiliation
+    - Affiliation(2)
+    - Affiliation(3)
+
+- `.values()` On récupère ici les valeurs de toutes ces colonnes.  
+
+- `.flatten()` Aplati le tableau en un seul niveau.
+
+- `.without(null, undefined)` Supprime les valeurs vides.  
+
+- `.uniq()` Supprime les doublons.
+
+`.value()` Clotûre la chaîne de traitements débutée par `.chain()`
+
 ------------------------------------------------------------------------
 
-# 4. Construction du champ nomPrenom
+# 4. Normalisation du nom et du prénom et correction des inversions
+
+Cette étape construit une forme normalisée du nom d’auteur à partir des champs `Nom` et `Prénom`. Elle réalise également certaines corrections automatiques, notamment la détection de cas où les champs auraient été inversés.  
+
+La forme produite est une chaîne de caractères sous la forme : `nom, prenom`  
 
 ``` ini
 [assign]
 path = nomPrenom
-value = fix(self.Nom, self.Prénom)   .map(str => _.lowerCase(_.trim(str)))   .thru(arr => arr[0] && arr[0].length === 1 ? _.reverse(_.clone(arr)) : arr)   .join(", ")
+value = fix(self.Nom, self.Prénom) \
+  .map(str => _.lowerCase(_.trim(str))) \
+  .thru(arr => \
+    _.chain(_.words(arr[0] || "")) \
+      .thru(words => words.length > 0 && _.every(words, w => w.length === 1)) \
+      .thru(onlyInitials => onlyInitials ? _.reverse(_.clone(arr)) : arr) \
+      .value() \
+  ) \
+  .join(", ")
 ```
 
-Objectif : produire une forme normalisée :
+- `fix(self.Nom, self.Prénom)` On regroupe les deux champs dans un tableau.
 
-    nom, prenom
+- `.map(str => _.lowerCase(_.trim(str)))` Chaque élément est normalisé :
+
+    - suppression des espaces inutiles.
+
+    - conversion en minuscules.
+
+    - harmonisation des séparateurs.
 
 Exemple :
 
-    Enjalbert, Thomas
+`"Jean-Baptiste Joseph" → "jean baptiste joseph"`  
+
+**Dans certains cas les données des champs `Nom` et `Prénom` sont inversées. On peut repérer automatiquement ces inversions lorsque le premier champ ressemble non pas à un nom de famille, mais à une initiale ou une suite d’initiales.**
+
+- `.thru(arr => ...)`
+On applique ensuite une vérification sur le premier élément du tableau, c’est-à-dire la valeur supposée correspondre au nom.
+
+- `_.words(arr[0] || "")`
+Le premier élément est découpé en mots.
+
+Exemples :
+
+"J."       → ["j"]
+"J-B J."   → ["j", "b", "j"]
+"Jean"    → ["jean"]
+
+- `_.every(words, w => w.length === 1)` On vérifie si tous les mots du premier champ ont une longueur de 1 (auquel cas ce sont des initiales).
+
+- `.thru(onlyInitials => onlyInitials ? _.reverse(_.clone(arr)) : arr)` Si le premier élément est constitué uniquement d’initiales, alors le tableau est inversé.  
+
+Exemple : 
+
+```JSON
+[
+  {
+    "Nom": "von Neumann",
+    "Prénom": "John"
+  },
+  {
+    "Nom": "J.",
+    "Prénom": "von Neumann"
+  },
+  {
+    "Nom": "Fourier",
+    "Prénom": "Jean Baptiste Joseph"
+  },
+  {
+    "Nom": "J-B J.",
+    "Prénom": "Fourier"
+  }
+]
+```
+
+Résultat après normalisation et correction des inversions : 
+
+```JSON
+[
+  {
+    "Nom": "von Neumann",
+    "Prénom": "John",
+    "nomPrenom": "von neumann, john"
+  },
+  {
+    "Nom": "J.",
+    "Prénom": "von Neumann",
+    "nomPrenom": "von neumann, j"
+  },
+  {
+    "Nom": "Fourier",
+    "Prénom": "Jean Baptiste Joseph",
+    "nomPrenom": "fourier, jean baptiste joseph"
+  },
+  {
+    "Nom": "J-B J.",
+    "Prénom": "Fourier",
+    "nomPrenom": "fourier, j b j"
+  }
+]
+```
+
+Cette heuristique permet de corriger automatiquement une partie des inversions les plus fréquentes, sans prétendre résoudre tous les cas. En effet si un prénom développé et un nom développé sont inversés, il n’existe pas de règle fiable permettant de distinguer un prénom d’un nom dans ce cas.
 
 ------------------------------------------------------------------------
 
-# 8. Création d'un identifiant d'agrégation
+# 5. Création d'un identifiant d'agrégation
 
 ``` ini
 path = idToAggregate
@@ -266,7 +393,7 @@ collisions.
 
 ------------------------------------------------------------------------
 
-# 9. Première agrégation
+# 6. Première agrégation
 
 ``` ini
 [replace]
@@ -284,7 +411,7 @@ Les lignes ayant le même identifiant sont regroupées.
 
 ------------------------------------------------------------------------
 
-# 9. Fusion des objets agrégés
+# 7. Fusion des objets agrégés
 
 ``` ini
 [exchange]
@@ -295,7 +422,7 @@ Cette étape fusionne les objets regroupés en un seul objet auteur.
 
 ------------------------------------------------------------------------
 
-# 10. Création de la clé nomPrenomToAggregate
+# 8. Création de la clé nomPrenomToAggregate
 
 ``` ini
 [assign]
@@ -307,7 +434,7 @@ Cette étape permet d'identifier la forme dominante du nom.
 
 ------------------------------------------------------------------------
 
-# 11. Deuxième agrégation
+# 9. Deuxième agrégation
 
 ``` ini
 [replace]
@@ -325,7 +452,7 @@ Les auteurs ayant la même forme dominante du nom sont regroupés.
 
 ------------------------------------------------------------------------
 
-# 12. Fusion finale des objets
+# 10. Fusion finale des objets
 
 ``` ini
 [exchange]
@@ -336,7 +463,7 @@ Les objets agrégés sont fusionnés une nouvelle fois.
 
 ------------------------------------------------------------------------
 
-# 13. Détermination du nom préférentiel
+# 11. Détermination du nom préférentiel
 
 ``` ini
 [assign]
